@@ -311,8 +311,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let screens = AXHitTester.screens()
         guard let i = SnapLayout.screenIndex(for: frame, screens: screens.map(\.frame)) else { return }
         let preview = TitlebarActions.finalAction(for: steps, roles: roles, settings: settings)
+        // macOS tiles a moment later, so then the window's frame does not show the result yet.
+        var applied = preview != nil && preview == lastAction
+        if case .snap(let target) = preview, NativeTiling.useNative(target: target, settings: settings) { applied = false }
         guard let tip = TooltipPlan.make(action: preview, windowFrame: frame, visible: screens[i].visible,
-                                         settings: settings, stageManagerOn: WindowMover.stageManagerOn()) else {
+                                         settings: settings, stageManagerOn: WindowMover.stageManagerOn(),
+                                         applied: applied) else {
             tooltip.hide(); return
         }
         tooltip.show(tip, cursor: CGEvent(source: nil)?.location ?? .zero, hideCursor: settings.hideCursor)
@@ -363,6 +367,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let action, action != lastAction else { return }
         lastAction = action
         WindowMover.run(action, on: window, settings: store.settings)
+        // The window may have kept its own size: show where it really is.
+        if case .snap = action { showTooltip(output, steps: steps, roles: roles, window: window) }
     }
 
     /// Drag to unsnap: a press on a snapped window's titlebar that moves past the threshold restores the

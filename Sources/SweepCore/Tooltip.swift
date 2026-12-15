@@ -10,12 +10,14 @@ public struct Tooltip: Sendable, Equatable {
 
 public enum TooltipPlan {
     /// Nil when tooltips are off or the gesture has no action yet.
+    /// - Parameter applied: the snap already ran, so the window itself shows the result. A window that keeps
+    ///   its own size does not fill the snap's frame.
     public static func make(action: WindowAction?, windowFrame: CGRect, visible: CGRect, settings: SweepSettings,
-                            stageManagerOn: Bool = false) -> Tooltip? {
+                            stageManagerOn: Bool = false, applied: Bool = false) -> Tooltip? {
         guard settings.tooltipsEnabled, let action else { return nil }
         var preview: CGRect? = nil
         if settings.liveTooltips {
-            if case .snap(let target) = action {
+            if case .snap(let target) = action, !applied {
                 preview = SnapLayout.frame(for: target, in: visible, settings: settings, stageManagerOn: stageManagerOn)
             } else {
                 preview = windowFrame

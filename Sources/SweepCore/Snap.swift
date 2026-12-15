@@ -144,6 +144,32 @@ public enum SnapLayout {
                       y: (visible.minY + (visible.height - h) / 2).rounded(.down), width: w, height: h)
     }
 
+    /// A centered window this much too small (points) stays at the start of its cell: text windows
+    /// end on a whole line or column, so they are often a little short.
+    static let smallShortfall: CGFloat = 24
+
+    /// Where a window goes that kept its own `size` instead of taking the size of `target`.
+    /// On each axis it lines up with the side of `target` that is nearer to the edge of `bounds`, or is
+    /// centered when both sides are equally near. It never leaves `bounds`; a window larger than `bounds`
+    /// keeps its top left corner, and so its titlebar, visible.
+    public static func place(size: CGSize, in target: CGRect, within bounds: CGRect) -> CGRect {
+        guard size != target.size else { return target }
+        func start(_ length: CGFloat, _ from: CGFloat, _ to: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
+            let before = from - low, after = high - to
+            let spare = (to - from) - length
+            let wanted: CGFloat
+            if abs(before - after) <= 4 {   // whole-point cells can be a few points off center
+                wanted = (0...smallShortfall).contains(spare) ? from : from + (spare / 2).rounded(.down)
+            } else {
+                wanted = before < after ? from : to - length
+            }
+            return max(low, min(wanted, high - length))
+        }
+        return CGRect(x: start(size.width, target.minX, target.maxX, bounds.minX, bounds.maxX),
+                      y: start(size.height, target.minY, target.maxY, bounds.minY, bounds.maxY),
+                      width: size.width, height: size.height)
+    }
+
     /// Index of the screen that shows most of the window, or nil if it is on none.
     public static func screenIndex(for window: CGRect, screens: [CGRect]) -> Int? {
         var best: (index: Int, area: CGFloat)?
