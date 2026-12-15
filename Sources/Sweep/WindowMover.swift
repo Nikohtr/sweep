@@ -31,8 +31,13 @@ enum WindowMover {
         }
         let known = snappedFrames.filter { current[$0.key] != nil }
         let adjusted = AdjacentResize.adjust(snapped: known, current: current)
-        for (key, frame) in adjusted { setFrame(frame, of: key.element) }
-        snappedFrames = current.merging(adjusted) { _, new in new }
+        let screens = AXHitTester.screens()
+        for (key, frame) in adjusted {
+            guard let i = SnapLayout.screenIndex(for: frame, screens: screens.map(\.frame)) else { continue }
+            // Keep the real frame: a wanted one would look like a new resize at the next mouse-up.
+            current[key] = fit(frame, of: key.element, within: screens[i].visible)
+        }
+        snappedFrames = current
     }
 
     /// Runs an action as a plan (see `ActionPlan`), so fullscreen windows can be minimized.
@@ -109,9 +114,12 @@ enum WindowMover {
             let screens = AXHitTester.screens()
             guard let i = SnapLayout.screenIndex(for: current, screens: screens.map(\.frame)) else { return }
             memory.willSnap(WindowKey(element: window), from: current)
-            setFrame(SnapLayout.frame(for: target, in: screens[i].visible, settings: settings,
-                                      stageManagerOn: stageManagerOn()), of: window)
-            snappedFrames[WindowKey(element: window)] = AXHitTester.frame(window)
+            let stageManager = stageManagerOn()
+            let usable = SnapLayout.usableFrame(visible: screens[i].visible, stageManagerOn: stageManager,
+                                                offset: CGFloat(settings.stageManagerOffset))
+            snappedFrames[WindowKey(element: window)] = fit(
+                SnapLayout.frame(for: target, in: screens[i].visible, settings: settings, stageManagerOn: stageManager),
+                of: window, within: usable)
         case .center:
             guard let current = AXHitTester.frame(window) else { return }
             let screens = AXHitTester.screens()
@@ -120,7 +128,7 @@ enum WindowMover {
             snappedFrames[WindowKey(element: window)] = nil
             let usable = SnapLayout.usableFrame(visible: screens[i].visible, stageManagerOn: stageManagerOn(),
                                                 offset: CGFloat(settings.stageManagerOffset))
-            setFrame(SnapLayout.centered(size: size, in: usable), of: window)
+            fit(SnapLayout.centered(size: size, in: usable), of: window, within: usable)
         case .hideApp, .hideOtherApps:
             var pid: pid_t = 0
             guard AXUIElementGetPid(window, &pid) == .success,
@@ -141,16 +149,17 @@ enum WindowMover {
                   let j = ScreenLayout.neighbor(of: i, direction: direction, screens: screens.map(\.frame))
             else { return }
             let moved = ScreenLayout.move(frame: current, from: screens[i].visible, to: screens[j].visible)
-            setFrame(moved, of: window)
+            let placed = fit(moved, of: window, within: screens[j].visible)
             if settings.screensMoveCursor {
-                CGWarpMouseCursorPosition(AfterSnap.cursorTarget(frame: AXHitTester.frame(window) ?? moved))
+                CGWarpMouseCursorPosition(AfterSnap.cursorTarget(frame: placed))
             }
         case .moveToOtherScreen:
             guard let current = AXHitTester.frame(window) else { return }
             let screens = AXHitTester.screens()
             guard let i = SnapLayout.screenIndex(for: current, screens: screens.map(\.frame)),
                   let j = ScreenLayout.otherScreen(of: i, count: screens.count) else { return }
-            setFrame(ScreenLayout.move(frame: current, from: screens[i].visible, to: screens[j].visible), of: window)
+            fit(ScreenLayout.move(frame: current, from: screens[i].visible, to: screens[j].visible), of: window,
+                within: screens[j].visible)
         case .moveToSpace(let direction):
             guard let frame = AXHitTester.frame(window) else { return }
             let cursor = CGEvent(source: nil)?.location ?? .zero
@@ -184,6 +193,28 @@ enum WindowMover {
         setFrame(entry.frame, of: entry.key.element)
         undoGroup += 1
         return true
+    }
+
+    /// Gives the window `target`. Many windows do not take the size (fixed size, fixed width, minimum size),
+    /// so this reads the size they have and lines them up with `target` (see `SnapLayout.place`).
+    /// Returns the window's frame after the move.
+    @discardableResult
+    static func fit(_ target: CGRect, of window: AXUIElement, within bounds: CGRect) -> CGRect {
+        AXHitTester.forAction(window)
+        var resizable: DarwinBoolean = true
+        if AXUIElementIsAttributeSettable(window, kAXSizeAttribute as CFString, &resizable) != .success {
+            resizable = true
+        }
+        // A fixed-size window goes straight to its place; only the others need a try first.
+        if resizable.boolValue { setFrame(target, of: window) }
+        guard let now = AXHitTester.frame(window) else { return target }
+        let placed = SnapLayout.place(size: now.size, in: target, within: bounds)
+        guard placed.origin != now.origin else { return now }
+        var origin = placed.origin
+        if let pos = AXValueCreate(.cgPoint, &origin) {
+            AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, pos)
+        }
+        return AXHitTester.frame(window) ?? placed
     }
 
     /// Sets position, then size, then position again: some apps clamp the size against
